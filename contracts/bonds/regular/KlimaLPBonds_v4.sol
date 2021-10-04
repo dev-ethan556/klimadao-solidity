@@ -5,6 +5,7 @@
 // ██║  ██╗███████╗██║██║ ╚═╝ ██║██║  ██║    ██████╔╝██║  ██║╚██████╔╝
 // ╚═╝  ╚═╝╚══════╝╚═╝╚═╝     ╚═╝╚═╝  ╚═╝    ╚═════╝ ╚═╝  ╚═╝ ╚═════╝
 
+
 // SPDX-License-Identifier: AGPL-3.0-or-later
 pragma solidity 0.7.5;
 
@@ -797,7 +798,7 @@ contract KlimaBondDepository is Ownable {
             staking = _staking;
         }
     }
-    
+
     /* ======== USER FUNCTIONS ======== */
 
     /**
