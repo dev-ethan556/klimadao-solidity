@@ -86,7 +86,7 @@ contract PreKlimaTokenUpgradeable is ERC20PresetFixedSupplyUpgradeable, OwnableU
         return true;
     }
     function _beforeTokenTransfer(address from_, address to_, uint256 amount_ ) internal override {
-        require( (balanceOf(to_) > 0 || isApprovedSeller[from_] == true), "Account not approved to transfer pKLIMA." );
+        require( (balanceOf(to_) > 0 || isApprovedSeller[from_] == true || !requireSellerApproval), "Account not approved to transfer pKLIMA." );
     }
 
     function mint( address recipient_, uint256 amount_) public virtual onlyOwner() {
