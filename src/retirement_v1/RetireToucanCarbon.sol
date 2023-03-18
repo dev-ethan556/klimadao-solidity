@@ -6,6 +6,8 @@ import "ozu/proxy/utils/Initializable.sol";
 import "ozu/token/ERC20/utils/SafeERC20Upgradeable.sol";
 import "ozu/utils/ContextUpgradeable.sol";
 import "ozu/access/OwnableUpgradeable.sol";
+import "ozu/token/ERC721/IERC721Upgradeable.sol";
+import "ozu/token/ERC721/IERC721ReceiverUpgradeable.sol";
 
 import "./interfaces/IUniswapV2Pair.sol";
 import "./interfaces/IUniswapV2Router02.sol";
@@ -13,11 +15,12 @@ import "./interfaces/IStaking.sol";
 import "./interfaces/IStakingHelper.sol";
 import "./interfaces/IwsKLIMA.sol";
 import "./interfaces/IKlimaCarbonRetirements.sol";
+import "./interfaces/IToucanContractRegistry.sol";
 import "./interfaces/IToucanPool.sol";
 import "./interfaces/IToucanCarbonOffsets.sol";
 import "./interfaces/IKlimaRetirementAggregator.sol";
 
-contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgradeable {
+contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgradeable, IERC721ReceiverUpgradeable {
     using SafeERC20Upgradeable for IERC20Upgradeable;
 
     function initialize() public initializer {
@@ -33,6 +36,8 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
     address public masterAggregator;
     mapping(address => bool) public isPoolToken;
     mapping(address => address) public poolRouter;
+    address public toucanRegistry;
+    uint256 public lastTokenId;
 
     /** === Event Setup === */
 
@@ -50,6 +55,7 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
     event PoolRouterChanged(address indexed carbonPool, address indexed oldRouter, address indexed newRouter);
     event FeeUpdated(uint256 oldFee, uint256 newFee);
     event MasterAggregatorUpdated(address indexed oldAddress, address indexed newAddress);
+    event RegistryUpdated(address indexed oldAddress, address indexed newAddress);
 
     /**
      * @notice This function transfers source tokens if needed, swaps to the Toucan
@@ -71,6 +77,7 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
         address _poolToken,
         uint256 _amount,
         bool _amountInCarbon,
+        string memory _retireEntityString,
         address _beneficiaryAddress,
         string memory _beneficiaryString,
         string memory _retirementMessage,
@@ -78,8 +85,46 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
     ) public {
         require(isPoolToken[_poolToken], "Not a Toucan Carbon Token");
 
-        // Transfer source tokens
+        uint256 fee;
+        (_amount, fee) = _prepareRetire(_sourceToken, _poolToken, _amount, _amountInCarbon, _retiree);
 
+        // At this point _amount = the amount of carbon to retire
+
+        // Retire the tokens
+        _retireCarbon(
+            _amount,
+            _retireEntityString,
+            _beneficiaryAddress,
+            _beneficiaryString,
+            _retirementMessage,
+            _poolToken
+        );
+
+        // Send the fee to the treasury
+        if (feeAmount > 0) {
+            IERC20Upgradeable(_poolToken).safeTransfer(IKlimaRetirementAggregator(masterAggregator).treasury(), fee);
+        }
+    }
+
+    /**
+     * @notice This function transfers source tokens if needed, swaps to the Toucan
+     * pool token and the returns the resulting values to be retired.
+     *
+     * @param _sourceToken The contract address of the token being supplied.
+     * @param _poolToken The contract address of the pool token being retired.
+     * @param _amount The amount being supplied. Expressed in either the total
+     *          carbon to offset or the total source to spend. See _amountInCarbon.
+     * @param _amountInCarbon Bool indicating if _amount is in carbon or source.
+     * @param _retiree The original sender of the transaction.
+     */
+    function _prepareRetire(
+        address _sourceToken,
+        address _poolToken,
+        uint256 _amount,
+        bool _amountInCarbon,
+        address _retiree
+    ) internal returns (uint256, uint256) {
+        // Transfer source tokens
         (uint256 sourceAmount, uint256 totalCarbon, uint256 fee) = _transferSourceTokens(
             _sourceToken,
             _poolToken,
@@ -89,7 +134,6 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
         );
 
         // Get the pool tokens
-
         if (_sourceToken != _poolToken) {
             // Swap the source to get pool
             if (_amountInCarbon) {
@@ -104,16 +148,7 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
             fee = (_amount * feeAmount) / 1000;
             _amount = _amount - fee;
         }
-
-        // At this point _amount = the amount of carbon to retire
-
-        // Retire the tokens
-        _retireCarbon(_amount, _beneficiaryAddress, _beneficiaryString, _retirementMessage, _poolToken);
-
-        // Send the fee to the treasury
-        if (feeAmount > 0) {
-            IERC20Upgradeable(_poolToken).safeTransfer(IKlimaRetirementAggregator(masterAggregator).treasury(), fee);
-        }
+        return (_amount, fee);
     }
 
     /**
@@ -137,6 +172,7 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
         address _poolToken,
         uint256 _amount,
         bool _amountInCarbon,
+        string memory _retireEntityString,
         address _beneficiaryAddress,
         string memory _beneficiaryString,
         string memory _retirementMessage,
@@ -154,6 +190,7 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
         // Retire the tokens
         _retireCarbonSpecific(
             _amount,
+            _retireEntityString,
             _beneficiaryAddress,
             _beneficiaryString,
             _retirementMessage,
@@ -163,10 +200,24 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
 
         // Send the fee to the treasury
         if (feeAmount > 0) {
-            IERC20Upgradeable(_poolToken).safeTransfer(IKlimaRetirementAggregator(masterAggregator).treasury(), fee);
+            IERC20Upgradeable(_poolToken).safeTransfer(
+                IKlimaRetirementAggregator(masterAggregator).treasury(),
+                IERC20Upgradeable(_poolToken).balanceOf(address(this))
+            );
         }
     }
 
+    /**
+     * @notice This function transfers source tokens if needed, swaps to the Toucan
+     * pool token and the returns the resulting values to be retired.
+     *
+     * @param _sourceToken The contract address of the token being supplied.
+     * @param _poolToken The contract address of the pool token being retired.
+     * @param _amount The amount being supplied. Expressed in either the total
+     *          carbon to offset or the total source to spend. See _amountInCarbon.
+     * @param _amountInCarbon Bool indicating if _amount is in carbon or source.
+     * @param _retiree The original sender of the transaction.
+     */
     function _prepareRetireSpecific(
         address _sourceToken,
         address _poolToken,
@@ -187,9 +238,12 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
         if (_sourceToken != _poolToken) {
             // Swap the source to get pool
             if (_amountInCarbon) {
+                // Add redemption fee to the total to redeem.
+                totalCarbon += _getSpecificCarbonFee(_poolToken, _amount);
+                _amount += _getSpecificCarbonFee(_poolToken, _amount);
+
                 // swapTokensForExactTokens
                 _swapForExactCarbon(_sourceToken, _poolToken, totalCarbon, sourceAmount, _retiree);
-                _amount = sourceAmount - fee;
             } else {
                 // swapExactTokensForTokens
                 (_amount, fee) = _swapExactForCarbon(_sourceToken, _poolToken, sourceAmount);
@@ -219,6 +273,7 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
      */
     function _retireCarbon(
         uint256 _totalAmount,
+        string memory _retireEntityString,
         address _beneficiaryAddress,
         string memory _beneficiaryString,
         string memory _retirementMessage,
@@ -241,7 +296,19 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
                 continue;
             }
 
-            IToucanCarbonOffsets(listTCO2[i]).retire(amounts[i]);
+            //IToucanCarbonOffsets(listTCO2[i]).retire(amounts[i]);
+            IToucanCarbonOffsets(listTCO2[i]).retireAndMintCertificate(
+                _retireEntityString,
+                _beneficiaryAddress,
+                _beneficiaryString,
+                _retirementMessage,
+                amounts[i]
+            );
+
+            // Send the Certificate
+            _sendRetireCert(_beneficiaryAddress);
+
+            // Save retirement in Klima storage
             IKlimaCarbonRetirements(retirementStorage).carbonRetired(
                 _beneficiaryAddress,
                 _poolToken,
@@ -278,6 +345,7 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
      */
     function _retireCarbonSpecific(
         uint256 _totalAmount,
+        string memory _retireEntityString,
         address _beneficiaryAddress,
         string memory _beneficiaryString,
         string memory _retirementMessage,
@@ -318,7 +386,19 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
                 // Retire TCO2 - Update balance to account for possible fee.
                 redeemAmount[0] = IERC20Upgradeable(_carbonList[i]).balanceOf(address(this));
 
-                IToucanCarbonOffsets(_carbonList[i]).retire(redeemAmount[0]);
+                //IToucanCarbonOffsets(_carbonList[i]).retire(redeemAmount[0]);
+                IToucanCarbonOffsets(_carbonList[i]).retireAndMintCertificate(
+                    _retireEntityString,
+                    _beneficiaryAddress,
+                    _beneficiaryString,
+                    _retirementMessage,
+                    redeemAmount[0]
+                );
+
+                // Send the Certificate
+                _sendRetireCert(_beneficiaryAddress);
+
+                // Save retirement in Klima storage
                 IKlimaCarbonRetirements(retirementStorage).carbonRetired(
                     _beneficiaryAddress,
                     _poolToken,
@@ -620,6 +700,29 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
         }
     }
 
+    /** === Toucan Certificate Functions === */
+
+    function onERC721Received(
+        address,
+        address,
+        uint256 tokenId,
+        bytes memory
+    ) external virtual override returns (bytes4) {
+        // Update the last tokenId received so it can be transferred.
+        lastTokenId = tokenId;
+
+        return this.onERC721Received.selector;
+    }
+
+    function _sendRetireCert(address _beneficiary) internal {
+        address retireCert = IToucanContractRegistry(toucanRegistry).carbonOffsetBadgesAddress();
+
+        // Transfer the latest ERC721 retirement token to the beneficiary
+        IERC721Upgradeable(retireCert).safeTransferFrom(address(this), _beneficiary, lastTokenId);
+    }
+
+    /** === Admin Functions === */
+
     /**
         @notice Set the fee for the helper
         @param _amount New fee amount, in .1% increments. 10 = 1%
@@ -646,6 +749,18 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
         poolRouter[_poolToken] = _router;
         emit PoolRouterChanged(_poolToken, oldRouter, poolRouter[_poolToken]);
         return true;
+    }
+
+    /**
+        @notice Update the Toucan Contract Registry
+        @param _registry New Registry Address
+     */
+    function setToucanRegistry(address _registry) external onlyOwner {
+        require(_registry != address(0), "Registry cannot be zero");
+
+        address oldRegistry = toucanRegistry;
+        toucanRegistry = _registry;
+        emit RegistryUpdated(oldRegistry, _registry);
     }
 
     /**
@@ -702,5 +817,26 @@ contract RetireToucanCarbon is Initializable, ContextUpgradeable, OwnableUpgrade
         emit MasterAggregatorUpdated(oldAddress, _newAddress);
 
         return true;
+    }
+
+    function mintToucanCertificate(address _beneficiary, uint256 _index, address _carbonToken) external onlyOwner {
+        address retirementStorage = IKlimaRetirementAggregator(masterAggregator).klimaRetirementStorage();
+
+        // Get the message info from the prior retirement.
+        (, uint256 amount, string memory beneficiaryString, string memory retirementMessage) = IKlimaCarbonRetirements(
+            retirementStorage
+        ).getRetirementIndexInfo(_beneficiary, _index);
+
+        // Mint the legacy certificate
+        IToucanCarbonOffsets(_carbonToken).mintCertificateLegacy(
+            "KlimaDAO Aggregator",
+            _beneficiary,
+            beneficiaryString,
+            retirementMessage,
+            amount
+        );
+
+        // Transfer to beneficiary
+        _sendRetireCert(_beneficiary);
     }
 }
