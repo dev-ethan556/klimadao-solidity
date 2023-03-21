@@ -26,7 +26,7 @@ import {DiamondInit} from "../src/infinity/init/DiamondInit.sol";
 import "../test/infinity/HelperContract.sol";
 
 contract DeployInfinityScript is Script, HelperContract {
-    function run() external {
+    function run() external returns (address) {
         //read env variables and choose EOA for transaction signing
         uint256 deployerPrivateKey = vm.envUint("PRIVATE_KEY");
         address deployerAddress = vm.envAddress("PUBLIC_KEY");
@@ -138,5 +138,7 @@ contract DeployInfinityScript is Script, HelperContract {
         IDiamondCut(address(diamond)).diamondCut(cut, address(diamondInit), abi.encodeWithSignature("init()"));
 
         vm.stopBroadcast();
+
+        return (address(diamond));
     }
 }
