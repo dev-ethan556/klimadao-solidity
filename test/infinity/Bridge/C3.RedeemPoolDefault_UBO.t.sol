@@ -11,7 +11,7 @@ import "../../helpers/AssertionHelper.sol";
 
 import {console2} from "../../../lib/forge-std/src/console2.sol";
 
-contract RedeemC3PoolFacetTest is TestHelper, AssertionHelper {
+contract RedeemUBODefaultTest is TestHelper, AssertionHelper {
     RedeemC3PoolFacet redeemC3PoolFacet;
     RetirementQuoter quoterFacet;
     ConstantsGetter constantsFacet;
@@ -20,6 +20,7 @@ contract RedeemC3PoolFacetTest is TestHelper, AssertionHelper {
     address beneficiaryAddress = vm.envAddress("BENEFICIARY_ADDRESS");
     address diamond = vm.envAddress("INFINITY_ADDRESS");
     address WSKLIMA_HOLDER = vm.envAddress("WSKLIMA_HOLDER");
+    address SUSHI_BENTO = 0x0319000133d3AdA02600f0875d2cf03D442C3367;
 
     // Addresses pulled from current diamond constants
     address KLIMA_TREASURY;
@@ -52,38 +53,23 @@ contract RedeemC3PoolFacetTest is TestHelper, AssertionHelper {
     }
 
     function test_c3RedeemPoolDefault_redeemUBO_usingUBO_fuzz(uint redeemAmount) public {
-        vm.assume(redeemAmount <= IERC20(UBO).balanceOf(KLIMA_TREASURY));
-
-        address sourceToken = UBO;
-        redeemUBO(sourceToken, redeemAmount);
+        redeemUBO(UBO, redeemAmount);
     }
 
     function test_c3RedeemPoolDefault_redeemUBO_usingUSDC_fuzz(uint redeemAmount) public {
-        vm.assume(redeemAmount <= IERC20(USDC).balanceOf(KLIMA_TREASURY));
-
-        address sourceToken = USDC;
-        redeemUBO(sourceToken, redeemAmount);
+        redeemUBO(USDC, redeemAmount);
     }
 
     function test_c3RedeemPoolDefault_redeemUBO_usingKLIMA_fuzz(uint redeemAmount) public {
-        vm.assume(redeemAmount <= IERC20(KLIMA).balanceOf(KLIMA_TREASURY));
-
-        address sourceToken = KLIMA;
-        redeemUBO(sourceToken, redeemAmount);
+        redeemUBO(KLIMA, redeemAmount);
     }
 
     function test_c3RedeemPoolDefault_redeemUBO_usingSKLIMA_fuzz(uint redeemAmount) public {
-        vm.assume(redeemAmount <= IERC20(SKLIMA).balanceOf(KLIMA_TREASURY));
-
-        address sourceToken = SKLIMA;
-        redeemUBO(sourceToken, redeemAmount);
+        redeemUBO(SKLIMA, redeemAmount);
     }
 
     function test_c3RedeemPoolDefault_redeemUBO_usingWSKLIMA_fuzz(uint redeemAmount) public {
-        vm.assume(redeemAmount <= IERC20(WSKLIMA).balanceOf(KLIMA_TREASURY));
-
-        address sourceToken = WSKLIMA;
-        redeemUBO(sourceToken, redeemAmount);
+        redeemUBO(WSKLIMA, redeemAmount);
     }
 
     function getSourceTokens(address sourceToken, uint redeemAmount) internal returns (uint sourceAmount) {
@@ -100,6 +86,7 @@ contract RedeemC3PoolFacetTest is TestHelper, AssertionHelper {
     }
 
     function redeemUBO(address sourceToken, uint redeemAmount) internal {
+        vm.assume(redeemAmount < IERC20(UBO).balanceOf(SUSHI_BENTO));
         uint sourceAmount = getSourceTokens(sourceToken, redeemAmount);
 
         uint initialBalance = IERC20(sourceToken).balanceOf(diamond);
